@@ -39,5 +39,5 @@ export const SHEETS_CONFIG = {
   /**
    * Batas waktu tunggu pengiriman (milidetik) sebelum dianggap gagal/timeout.
    */
-  SUBMIT_TIMEOUT_MS: 10000
+  SUBMIT_TIMEOUT_MS: 25000
 };

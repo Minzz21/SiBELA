@@ -61,19 +61,63 @@ export function isSheetsConfigured() {
 }
 
 /**
+ * Menyusun ringkasan isi jawaban Studi Kasus (Materi 1 & Materi 2) untuk kolom Google Sheets.
+ */
+function formatStudiKasusPayload(studiKasusData, laporanData) {
+  const parts = [];
+
+  if (studiKasusData && typeof studiKasusData === 'object') {
+    if (studiKasusData.interaktif_skor !== undefined) {
+      const kalimatDipilih = Array.isArray(studiKasusData.interaktif_kalimat) && studiKasusData.interaktif_kalimat.length
+        ? studiKasusData.interaktif_kalimat.join(', ')
+        : '-';
+      parts.push(
+        `[M1 Interaktif] Skor: ${studiKasusData.interaktif_skor}/100 (Kalimat: ${kalimatDipilih})`
+      );
+    }
+
+    if (studiKasusData.contoh_ancaman || studiKasusData.solusi) {
+      const kat = studiKasusData.kategori_label || '-';
+      const contoh = (studiKasusData.contoh_ancaman || '-').trim();
+      const solusi = (studiKasusData.solusi || '-').trim();
+      parts.push(`[M1 Analisis: ${kat}] Kasus: ${contoh} | Solusi: ${solusi}`);
+    }
+  }
+
+  if (laporanData && Array.isArray(laporanData.peran)) {
+    const filledPeran = laporanData.peran
+      .map((item, idx) => {
+        const desc = (item?.deskripsi || '').trim();
+        const url = (item?.url || '').trim();
+        if (!desc) return null;
+        return `${idx + 1}. ${desc}${url ? ` (${url})` : ''}`;
+      })
+      .filter(Boolean);
+
+    if (filledPeran.length > 0) {
+      parts.push(`[M2 Studi Kasus] ${filledPeran.join(' ; ')}`);
+    }
+  }
+
+  return parts.length > 0 ? parts.join('\n') : 'Belum Diisi';
+}
+
+/**
  * Mengumpulkan seluruh payload rekap belajar siswa dari localStorage.
  */
 export function collectStudentRekapData() {
   const namaRaw = getStorage(STORAGE_KEYS.NAMA, '');
   const kuisData = getStorage(STORAGE_KEYS.KUIS, null);
   const studiKasusData = getStorage(STORAGE_KEYS.STUDI_KASUS, null);
+  const laporanData = getStorage(STORAGE_KEYS.LAPORAN_PERAN, null);
   const mindMapData = getStorage(STORAGE_KEYS.MINDMAP, null);
   const progressData = getProgressData();
   const exploredRaw = getStorage(STORAGE_KEY_EXPLORED, []);
 
   const exploredCount = Array.isArray(exploredRaw) ? exploredRaw.length : 0;
   const bestScore = kuisData ? Number(kuisData.bestScore ?? kuisData.skor ?? 0) : 0;
-  const studiKasusDone = Boolean(studiKasusData && (studiKasusData.contoh_ancaman || studiKasusData.solusi));
+  const studiKasusText = formatStudiKasusPayload(studiKasusData, laporanData);
+  const studiKasusDone = studiKasusText !== 'Belum Diisi';
   const mindMapDone = Boolean(mindMapData?.completed || progressData?.mindmap);
 
   const now = new Date();
@@ -85,7 +129,8 @@ export function collectStudentRekapData() {
   return {
     nama: (namaRaw && String(namaRaw).trim()) || 'Siswa SiBELA',
     skor: bestScore,
-    studiKasus: studiKasusDone ? 'Sudah Diisi' : 'Belum Diisi',
+    studiKasus: studiKasusText,
+    studiKasusLabel: studiKasusDone ? 'Sudah Diisi' : 'Belum Diisi',
     mindMap: mindMapDone ? 'Sudah Selesai' : 'Belum Selesai',
     organisasiPeta: `${exploredCount}/${TOTAL_ORGANISASI_PETA} Organisasi`,
     organisasiPetaCount: exploredCount,
@@ -209,14 +254,6 @@ export async function submitRekapToGuru() {
     };
   }
 
-  if (isRekapSent()) {
-    return {
-      ok: true,
-      alreadySent: true,
-      message: 'Data berhasil dikirim ke guru! 🎉'
-    };
-  }
-
   if (typeof navigator !== 'undefined' && navigator.onLine === false) {
     return {
       ok: false,
@@ -282,18 +319,7 @@ function renderRekapInnerHTML({ compact = false, status = 'idle', errorMessage =
   }
 
   let feedbackHTML = '';
-  if (alreadySent) {
-    const sentTimeInfo = meta?.sentAt ? ` (${escapeHTML(meta.sentAt)})` : '';
-    feedbackHTML = `
-      <div style="display:flex;align-items:center;gap:0.625rem;padding:0.875rem 1rem;border-radius:0.875rem;background:#ECFDF5;border:1px solid #A7F3D0;color:#065F46;font-size:0.8125rem;font-weight:700;margin-top:0.875rem;">
-        ${ICONS.checkCircle}
-        <div>
-          <div>Data berhasil dikirim ke guru! 🎉</div>
-          ${sentTimeInfo ? `<div style="font-size:0.7rem;font-weight:500;color:#047857;margin-top:0.125rem;">Rekap tercatat pada${sentTimeInfo}</div>` : ''}
-        </div>
-      </div>
-    `;
-  } else if (status === 'error') {
+  if (status === 'error') {
     feedbackHTML = `
       <div style="display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:0.75rem;padding:0.875rem 1rem;border-radius:0.875rem;background:#FFF1F2;border:1px solid #FECDD3;color:#9F1239;font-size:0.8125rem;margin-top:0.875rem;">
         <div style="display:flex;align-items:flex-start;gap:0.5rem;flex:1;min-width:200px;">
@@ -309,27 +335,38 @@ function renderRekapInnerHTML({ compact = false, status = 'idle', errorMessage =
         </button>
       </div>
     `;
+  } else if (alreadySent) {
+    const sentTimeInfo = meta?.sentAt ? ` (${escapeHTML(meta.sentAt)})` : '';
+    feedbackHTML = `
+      <div style="display:flex;align-items:center;gap:0.625rem;padding:0.875rem 1rem;border-radius:0.875rem;background:#ECFDF5;border:1px solid #A7F3D0;color:#065F46;font-size:0.8125rem;font-weight:700;margin-top:0.875rem;">
+        ${ICONS.checkCircle}
+        <div>
+          <div>Data berhasil dikirim ke guru! 🎉</div>
+          ${sentTimeInfo ? `<div style="font-size:0.7rem;font-weight:500;color:#047857;margin-top:0.125rem;">Rekap terakhir tercatat pada${sentTimeInfo}. Tekan <strong>Kirim Ulang Rekap</strong> jika baru memperbarui studi kasus atau mind map.</div>` : ''}
+        </div>
+      </div>
+    `;
   }
 
-  const actionButtonHTML = alreadySent
+  const actionButtonHTML = !quizDone
     ? `
-      <button type="button" disabled style="display:inline-flex;align-items:center;justify-content:center;gap:0.5rem;padding:0.65rem 1.15rem;border-radius:0.875rem;background:#E5E7EB;color:#6B7280;font-size:0.8rem;font-weight:700;border:none;cursor:not-allowed;white-space:nowrap;">
-        ${ICONS.checkCircle}
-        <span>Sudah Terkirim</span>
+      <button type="button" disabled style="display:inline-flex;align-items:center;justify-content:center;gap:0.5rem;padding:0.65rem 1.15rem;border-radius:0.875rem;background:#F3F4F6;color:#9CA3AF;font-size:0.8rem;font-weight:700;border:1px solid #E5E7EB;cursor:not-allowed;white-space:nowrap;">
+        ${ICONS.lock}
+        <span>Kirim Rekap ke Guru</span>
       </button>
     `
-    : !quizDone
+    : status === 'loading'
       ? `
-        <button type="button" disabled style="display:inline-flex;align-items:center;justify-content:center;gap:0.5rem;padding:0.65rem 1.15rem;border-radius:0.875rem;background:#F3F4F6;color:#9CA3AF;font-size:0.8rem;font-weight:700;border:1px solid #E5E7EB;cursor:not-allowed;white-space:nowrap;">
-          ${ICONS.lock}
-          <span>Kirim Rekap ke Guru</span>
+        <button type="button" disabled style="display:inline-flex;align-items:center;justify-content:center;gap:0.5rem;padding:0.65rem 1.25rem;border-radius:0.875rem;background:#0E4632;color:#FFFFFF;font-size:0.8rem;font-weight:800;border:none;opacity:0.85;cursor:wait;white-space:nowrap;">
+          ${ICONS.spinner}
+          <span>Mengirim Rekap...</span>
         </button>
       `
-      : status === 'loading'
+      : alreadySent
         ? `
-          <button type="button" disabled style="display:inline-flex;align-items:center;justify-content:center;gap:0.5rem;padding:0.65rem 1.25rem;border-radius:0.875rem;background:#0E4632;color:#FFFFFF;font-size:0.8rem;font-weight:800;border:none;opacity:0.85;cursor:wait;white-space:nowrap;">
-            ${ICONS.spinner}
-            <span>Mengirim Rekap...</span>
+          <button type="button" data-rekap-submit="true" style="display:inline-flex;align-items:center;justify-content:center;gap:0.5rem;padding:0.68rem 1.25rem;border-radius:0.875rem;background:#0E4632;color:#FFFFFF;font-size:0.8125rem;font-weight:800;border:none;box-shadow:0 6px 16px rgba(14,70,50,0.22);cursor:pointer;white-space:nowrap;transition:transform 0.15s ease;">
+            ${ICONS.refresh}
+            <span>Kirim Ulang Rekap</span>
           </button>
         `
         : `
@@ -376,7 +413,7 @@ function renderRekapInnerHTML({ compact = false, status = 'idle', errorMessage =
       </div>
       <div style="${pillBoxStyle}">
         <div style="font-size:0.65rem;font-weight:700;color:#9CA3AF;text-transform:uppercase;">Studi Kasus</div>
-        <div style="font-size:0.8rem;font-weight:800;color:#374151;margin-top:0.1rem;">${data.studiKasus}</div>
+        <div style="font-size:0.8rem;font-weight:800;color:#374151;margin-top:0.1rem;">${escapeHTML(data.studiKasusLabel)}</div>
       </div>
       <div style="${pillBoxStyle}">
         <div style="font-size:0.65rem;font-weight:700;color:#9CA3AF;text-transform:uppercase;">Mind Map</div>
